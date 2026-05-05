@@ -299,6 +299,8 @@ docker run --rm -it -v $HOME/.fabric-config:/home/appuser/.config/fabric kayvan/
 docker run --rm -it -p 8080:8080 -v $HOME/.fabric-config:/home/appuser/.config/fabric kayvan/fabric:latest --serve
 ```
 
+For a local image built from this repo, see [scripts/docker/README.md](./scripts/docker/README.md), which also includes a Compose setup.
+
 **Images available at:**
 
 - Docker Hub: [kayvan/fabric](https://hub.docker.com/repository/docker/kayvan/fabric/general)

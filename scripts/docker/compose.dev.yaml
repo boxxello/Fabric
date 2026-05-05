@@ -1,0 +1,46 @@
+name: fabric-dev
+
+services:
+  api:
+    build:
+      context: ../..
+      dockerfile: scripts/docker/Dockerfile.dev.api
+    working_dir: /workspace
+    command: ["air", "-c", ".air.toml"]
+    ports:
+      - "8080:8080"
+    volumes:
+      - ../..:/workspace
+      - ${FABRIC_CONFIG_DIR:-$HOME/.config/fabric}:/root/.config/fabric
+      - go-mod-cache:/go/pkg/mod
+      - go-build-cache:/root/.cache/go-build
+
+  web:
+    build:
+      context: ../..
+      dockerfile: scripts/docker/Dockerfile.dev.web
+    working_dir: /workspace/web
+    environment:
+      FABRIC_BASE_URL: http://api:8080
+      HOST_UID: "${HOST_UID:-1000}"
+      HOST_GID: "${HOST_GID:-1000}"
+    command:
+      - sh
+      - -lc
+      - |
+        mkdir -p node_modules static/data .svelte-kit build &&
+        chown -R "$$HOST_UID:$$HOST_GID" node_modules static/data .svelte-kit build &&
+        if [ ! -x node_modules/.bin/vite ]; then su-exec "$$HOST_UID:$$HOST_GID" npm ci; fi &&
+        exec su-exec "$$HOST_UID:$$HOST_GID" npm run dev -- --host 0.0.0.0 --port 5173
+    ports:
+      - "5173:5173"
+    depends_on:
+      - api
+    volumes:
+      - ../..:/workspace
+      - web-node-modules:/workspace/web/node_modules
+
+volumes:
+  go-mod-cache:
+  go-build-cache:
+  web-node-modules:

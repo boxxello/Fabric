@@ -1,4 +1,4 @@
-import adapter from '@sveltejs/adapter-auto';
+import adapter from '@sveltejs/adapter-node';
 import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
 import { mdsvex } from 'mdsvex';
 import rehypeSlug from 'rehype-slug';
@@ -69,14 +69,7 @@ const mdsvexOptions = {
 const config = {
   extensions: ['.svelte', '.md', '.svx'],
   kit: {
-    adapter: adapter({
-      // You can add adapter-specific options here
-      pages: 'build',
-      assets: 'build',
-      fallback: null,
-      precompress: false,
-      strict: true
-    }),
+    adapter: adapter(),
     prerender: {
       handleHttpError: ({ path, referrer, message }) => {
         // Log the error for debugging

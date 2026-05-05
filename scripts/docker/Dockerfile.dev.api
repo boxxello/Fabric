@@ -1,0 +1,10 @@
+FROM golang:1.25-alpine
+
+RUN apk add --no-cache bash build-base git python3 py3-pip ffmpeg tesseract-ocr \
+    && pip3 install --no-cache-dir --break-system-packages "yt-dlp>=2026.02.21" \
+    && go install github.com/air-verse/air@latest \
+    && git config --global --add safe.directory /workspace
+
+WORKDIR /workspace
+
+CMD ["air", "-c", ".air.toml"]

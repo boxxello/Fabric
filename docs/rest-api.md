@@ -428,19 +428,19 @@ Run the server in Docker:
 # Setup (first time)
 mkdir -p $HOME/.fabric-config
 docker run --rm -it \
-  -v $HOME/.fabric-config:/root/.config/fabric \
+  -v $HOME/.fabric-config:/home/appuser/.config/fabric \
   kayvan/fabric:latest --setup
 
 # Start server
 docker run --rm -it \
   -p 8080:8080 \
-  -v $HOME/.fabric-config:/root/.config/fabric \
+  -v $HOME/.fabric-config:/home/appuser/.config/fabric \
   kayvan/fabric:latest --serve
 
 # With authentication
 docker run --rm -it \
   -p 8080:8080 \
-  -v $HOME/.fabric-config:/root/.config/fabric \
+  -v $HOME/.fabric-config:/home/appuser/.config/fabric \
   kayvan/fabric:latest --serve --api-key my_secret_key
 ```
 

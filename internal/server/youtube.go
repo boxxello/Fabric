@@ -9,14 +9,16 @@ import (
 )
 
 type YouTubeHandler struct {
-	yt *youtube.YouTube
+	yt       *youtube.YouTube
+	registry *core.PluginRegistry
 }
 
 // YouTubeRequest represents a request to get a YouTube video transcript
 type YouTubeRequest struct {
-	URL        string `json:"url" binding:"required" example:"https://www.youtube.com/watch?v=dQw4w9WgXcQ"` // YouTube video URL (required)
-	Language   string `json:"language,omitempty" example:"en"`                                              // Language code for transcript (default: "en")
-	Timestamps bool   `json:"timestamps,omitempty" example:"false"`                                         // Include timestamps in the transcript (default: false)
+	URL         string `json:"url" binding:"required" example:"https://www.youtube.com/watch?v=dQw4w9WgXcQ"` // YouTube video URL (required)
+	Language    string `json:"language,omitempty" example:"en"`                                              // Language code for transcript (default: "en")
+	Timestamps  bool   `json:"timestamps,omitempty" example:"false"`                                         // Include timestamps in the transcript (default: false)
+	TranslateTo string `json:"translateTo,omitempty"`                                                        // Language code to translate transcript to
 }
 
 // YouTubeResponse represents the response containing video transcript and metadata
@@ -27,9 +29,31 @@ type YouTubeResponse struct {
 	Description string `json:"description" example:"This is the video description from YouTube..."` // Video description from YouTube metadata
 }
 
+type PlaylistRequest struct {
+	URL string `json:"url" binding:"required"`
+}
+
+type PlaylistVideo struct {
+	VideoId        string `json:"videoId"`
+	Title          string `json:"title"`
+	Transcript     string `json:"transcript"`
+	Duration       int    `json:"duration"`
+	DurationString string `json:"durationString"`
+	Channel        string `json:"channel"`
+	ThumbnailUrl   string `json:"thumbnailUrl"`
+	ViewCount      int64  `json:"viewCount"`
+}
+
+type PlaylistResponse struct {
+	PlaylistId string          `json:"playlistId"`
+	VideoCount int             `json:"videoCount"`
+	Videos     []PlaylistVideo `json:"videos"`
+}
+
 func NewYouTubeHandler(r *gin.Engine, registry *core.PluginRegistry) *YouTubeHandler {
-	handler := &YouTubeHandler{yt: registry.YouTube}
+	handler := &YouTubeHandler{yt: registry.YouTube, registry: registry}
 	r.POST("/youtube/transcript", handler.Transcript)
+	r.POST("/youtube/playlist", handler.Playlist)
 	return handler
 }
 
@@ -96,5 +120,55 @@ func (h *YouTubeHandler) Transcript(c *gin.Context) {
 		return
 	}
 
+	if req.TranslateTo != "" && transcript != "" {
+		translated, transErr := h.yt.TranslateTranscript(transcript, language, req.TranslateTo)
+		if transErr == nil {
+			transcript = translated
+		}
+	}
+
 	c.JSON(http.StatusOK, YouTubeResponse{Transcript: transcript, VideoId: videoID, Title: title, Description: description})
+}
+
+func (h *YouTubeHandler) Playlist(c *gin.Context) {
+	var req PlaylistRequest
+	if err := c.BindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request"})
+		return
+	}
+
+	_, playlistID, err := h.yt.GetVideoOrPlaylistId(req.URL)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if playlistID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "URL is not a playlist"})
+		return
+	}
+
+	videos, err := h.yt.FetchPlaylistVideos(playlistID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	resp := PlaylistResponse{
+		PlaylistId: playlistID,
+		VideoCount: len(videos),
+	}
+
+	for _, v := range videos {
+		resp.Videos = append(resp.Videos, PlaylistVideo{
+			VideoId:        v.Id,
+			Title:          v.Title,
+			Duration:       v.Duration,
+			DurationString: v.DurationString,
+			Channel:        v.Channel,
+			ThumbnailUrl:   v.ThumbnailUrl,
+			ViewCount:      v.ViewCount,
+		})
+	}
+
+	c.JSON(http.StatusOK, resp)
 }

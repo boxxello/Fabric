@@ -126,7 +126,7 @@ function renderContent(message: Message): string {
   {/if}
 
   <div 
-    class="messages-container p-3 flex-1 overflow-y-auto max-h-dvh relative" 
+    class="messages-container relative min-h-0 flex-1 overflow-y-auto p-3"
     bind:this={messagesContainer}
   >
     <div class="messages-content flex flex-col gap-3">
@@ -175,7 +175,7 @@ function renderContent(message: Message): string {
     </div>
     {#if showScrollButton}
       <button
-        class="absolute bottom-4 right-4 bg-primary/20 hover:bg-primary/30 rounded-full p-2 transition-opacity"
+        class="absolute bottom-5 right-5 z-10 rounded-full bg-primary/20 p-2 shadow-lg transition-opacity hover:bg-primary/30"
         on:click={scrollToBottom}
         transition:fade
       >

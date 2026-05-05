@@ -45,29 +45,35 @@
   });
 </script>
 
-<div class="flex gap-4">
-  <!-- Left side - Dropdowns -->
-  <div class="w-[35%] flex flex-col gap-3">
-    <div>
+<div class="grid gap-3 xl:grid-cols-[minmax(0,1.4fr)_minmax(20rem,1fr)]">
+  <div class="grid gap-3 md:grid-cols-2">
+    <div class="space-y-1.5">
+      <Label class="block text-xs text-white/70">Pattern</Label>
       <Patterns />
     </div>
-    <div>
+
+    <div class="space-y-1.5">
+      <Label class="block text-xs text-white/70">Model</Label>
       <Models />
     </div>
-    <div>
+
+    <div class="space-y-1.5">
+      <Label class="block text-xs text-white/70">Language</Label>
       <Select
         bind:value={$languageStore}
-        class="bg-primary-800/30 border-none hover:bg-primary-800/40 transition-colors"
+        class="h-9 bg-primary-800/30 border-none hover:bg-primary-800/40 transition-colors"
       >
         {#each languages as lang}
           <option value={lang.code}>{lang.name}</option>
         {/each}
       </Select>
     </div>
-    <div>
+
+    <div class="space-y-1.5">
+      <Label class="block text-xs text-white/70">Strategy</Label>
       <Select
         bind:value={$selectedStrategy}
-        class="bg-primary-800/30 border-none hover:bg-primary-800/40 transition-colors"
+        class="h-9 bg-primary-800/30 border-none hover:bg-primary-800/40 transition-colors"
       >
         <option value="">None</option>
         {#each $strategies as strategy}
@@ -75,22 +81,25 @@
         {/each}
       </Select>
     </div>
-    <SessionSelector />
-    <div>
-      <Label for="pattern-variables" class="text-xs text-white/70 mb-1 block">Pattern Variables (JSON)</Label>
+
+    <div class="md:col-span-2">
+      <SessionSelector />
+    </div>
+
+    <div class="md:col-span-2 space-y-1.5">
+      <Label for="pattern-variables" class="block text-xs text-white/70">Pattern Variables (JSON)</Label>
       <textarea
         id="pattern-variables"
         bind:value={variablesJsonString}
         on:input={updateVariables}
         placeholder="{`{\"lang_code\": \"fr\", \"role\": \"expert\"}`}"
-        class="w-full h-20 px-3 py-2 text-sm bg-primary-800/30 border-none rounded-md hover:bg-primary-800/40 transition-colors text-white placeholder-white/50 resize-none focus:ring-1 focus:ring-white/20 focus:outline-none"
+        class="min-h-24 w-full rounded-md border-none bg-primary-800/30 px-3 py-2 text-sm text-white placeholder-white/50 transition-colors hover:bg-primary-800/40 focus:outline-none focus:ring-1 focus:ring-white/20"
         style="font-family: 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;"
       ></textarea>
     </div>
   </div>
 
-  <!-- Right side - Model Config -->
-  <div class="w-[65%]">
+  <div class="rounded-lg border border-white/5 bg-background/5 p-1">
     <ModelConfig />
   </div>
 </div>

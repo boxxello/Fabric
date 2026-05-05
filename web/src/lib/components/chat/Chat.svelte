@@ -1,7 +1,7 @@
 <script lang="ts">
   import ChatInput from "./ChatInput.svelte";
   import ChatMessages from "./ChatMessages.svelte";
-  import ModelConfig from "./ModelConfig.svelte";
+  import Transcripts from "./Transcripts.svelte";
   import DropdownGroup from "./DropdownGroup.svelte";
   import NoteDrawer from "$lib/components/ui/noteDrawer/NoteDrawer.svelte";
   import { Button } from "$lib/components/ui/button";
@@ -9,11 +9,11 @@
   import { Label } from "$lib/components/ui/label";
   import { Checkbox } from "$lib/components/ui/checkbox";
   import Tooltip from "$lib/components/ui/tooltip/Tooltip.svelte";
-  import { Textarea } from "$lib/components/ui/textarea";
   import { obsidianSettings } from "$lib/store/obsidian-store";
   import { featureFlags } from "$lib/config/features";
   import { getDrawerStore } from '@skeletonlabs/skeleton';
-  import { systemPrompt, selectedPatternName } from "$lib/store/pattern-store";
+  import { systemPrompt } from "$lib/store/pattern-store";
+  import { youtubeAttachment } from "$lib/store/youtube-store";
   import { onMount } from "svelte";
 
   const drawerStore = getDrawerStore();
@@ -25,17 +25,8 @@
   let leftColumnWidth = 50;
   let rightColumnWidth = 50;
   let isDragging = false;
-  
-  // Message input height state (percentage values)
-  const DEFAULT_INPUT_HEIGHT = 30; // Default percentage of the left column
-  const MAX_INPUT_HEIGHT = DEFAULT_INPUT_HEIGHT * 2; // Maximum 200% of default height
-  const MIN_SYSTEM_INSTRUCTIONS_HEIGHT = 20; // Minimum percentage for system instructions
-  let messageInputHeight = DEFAULT_INPUT_HEIGHT;
-  let systemInstructionsHeight = 100 - DEFAULT_INPUT_HEIGHT;
-  let isVerticalDragging = false;
-  let initialMouseY = 0; // Track initial mouse position
-  let initialInputHeight = 0; // Track initial input height
-  
+  let isPatternPreviewOpen = false;
+
   // Handle horizontal resize functionality
   function startResize(e: MouseEvent | KeyboardEvent) {
     isDragging = true;
@@ -72,71 +63,6 @@
     rightColumnWidth = 100 - leftColumnWidth;
   }
   
-  // Handle vertical resize functionality
-  function startVerticalResize(e: MouseEvent | KeyboardEvent) {
-    isVerticalDragging = true;
-    e.preventDefault();
-    
-    // Store initial mouse position and input height
-    if (e instanceof MouseEvent) {
-      initialMouseY = e.clientY;
-      initialInputHeight = messageInputHeight;
-    }
-    
-    // Add event listeners for drag and release
-    window.addEventListener('mousemove', handleVerticalResize);
-    window.addEventListener('mouseup', stopVerticalResize);
-  }
-  
-  function handleVerticalKeyDown(e: KeyboardEvent) {
-    // Only respond to Enter or Space key
-    if (e.key === 'Enter' || e.key === ' ') {
-      startVerticalResize(e);
-    }
-  }
-  
-  function handleVerticalResize(e: MouseEvent) {
-    if (!isVerticalDragging) return;
-    
-    // Get container dimensions
-    const leftColumn = document.querySelector('.left-column');
-    if (!leftColumn) return;
-    
-    // Get system instructions element to check its actual height
-    const sysInstructions = leftColumn.querySelector('.system-instructions');
-    if (!sysInstructions) return;
-    
-    const columnRect = leftColumn.getBoundingClientRect();
-    const columnHeight = columnRect.height;
-    
-    // Calculate height change based on mouse movement
-    const mouseDelta = e.clientY - initialMouseY;
-    const deltaPercentage = (mouseDelta / columnHeight) * 100;
-    const newHeight = initialInputHeight + deltaPercentage;
-    
-    // Apply constraints to ensure system instructions remain visible
-    const minHeight = DEFAULT_INPUT_HEIGHT * 0.25; // 25% of default
-    const maxHeight = Math.min(MAX_INPUT_HEIGHT, 100 - MIN_SYSTEM_INSTRUCTIONS_HEIGHT); // Max 200% of default or ensure system instructions are visible
-    
-    // Calculate new heights
-    const constrainedHeight = Math.min(Math.max(newHeight, minHeight), maxHeight);
-    const newSysInstructionsHeight = 100 - constrainedHeight;
-    
-    // Additional safety check - don't allow resize if it would make system instructions too small
-    const sysInstructionsPixelHeight = (columnHeight * newSysInstructionsHeight) / 100;
-    if (sysInstructionsPixelHeight < 100) return; // Don't resize if it would be less than 100px
-    
-    // Apply the new heights
-    messageInputHeight = constrainedHeight;
-    systemInstructionsHeight = newSysInstructionsHeight;
-  }
-  
-  function stopVerticalResize() {
-    isVerticalDragging = false;
-    window.removeEventListener('mousemove', handleVerticalResize);
-    window.removeEventListener('mouseup', stopVerticalResize);
-  }
-  
   function stopResize() {
     isDragging = false;
     window.removeEventListener('mousemove', handleResize);
@@ -148,47 +74,66 @@
     return () => {
       window.removeEventListener('mousemove', handleResize);
       window.removeEventListener('mouseup', stopResize);
-      window.removeEventListener('mousemove', handleVerticalResize);
-      window.removeEventListener('mouseup', stopVerticalResize);
     };
   });
 
   $: showObsidian = $featureFlags.enableObsidianIntegration;
 </script>
 
-<div class="chat-container flex gap-0 p-2 w-full h-screen">
+<div class="chat-container flex w-full min-h-0 h-full gap-0 overflow-hidden p-2">
   <!-- Left Column -->
-  <aside class="flex flex-col gap-2 pr-2 left-column" style="width: {leftColumnWidth}%">
+  <aside class="left-column flex min-h-0 flex-col gap-2 pr-2" style="width: {leftColumnWidth}%">
     <!-- Dropdowns Group with Model Config -->
-    <div class="bg-background/5 p-2 rounded-lg">
+    <div class="shrink-0 rounded-lg bg-background/5 p-2">
       <div class="rounded-lg bg-background/10">
         <DropdownGroup />
       </div>
     </div>
 
-    <!-- Message Input -->
-    <div class="bg-background/5 rounded-lg overflow-hidden" style="height: {messageInputHeight}%; max-height: {MAX_INPUT_HEIGHT}%">
-      <ChatInput />
-    </div>
+    <div class="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden">
+      <div class="system-instructions flex min-h-0 flex-1 flex-col gap-2 overflow-hidden pr-1">
+        <section class="shrink-0 rounded-lg bg-background/5 p-2">
+          <button
+            class="flex w-full items-center justify-between gap-3 rounded-md px-1 py-1 text-left transition-colors hover:bg-white/5"
+            type="button"
+            aria-expanded={isPatternPreviewOpen}
+            on:click={() => (isPatternPreviewOpen = !isPatternPreviewOpen)}
+          >
+            <div class="min-w-0">
+              <h2 class="text-sm font-medium text-foreground">Pattern Preview</h2>
+              <p class="truncate text-xs text-muted-foreground">
+                {$systemPrompt ? 'View the selected instruction layer.' : 'Select a pattern to preview instructions.'}
+              </p>
+            </div>
+            <span class="shrink-0 text-xs text-muted-foreground transition-transform" class:rotate-180={isPatternPreviewOpen}>
+              ▼
+            </span>
+          </button>
+          {#if isPatternPreviewOpen}
+            <pre class="mt-2 max-h-40 overflow-y-auto whitespace-pre-wrap rounded-lg bg-primary-800/30 p-3 text-sm text-foreground/85 scrollbar-thin scrollbar-thumb-white/10 scrollbar-track-transparent hover:scrollbar-thumb-white/20">{$systemPrompt || 'System instructions will appear here when you select a pattern...'}</pre>
+          {/if}
+        </section>
 
-    <!-- Vertical Resize Handle -->
-    <button 
-      class="vertical-resize-handle" 
-      on:mousedown={startVerticalResize}
-      on:keydown={handleVerticalKeyDown}
-      type="button"
-      aria-label="Resize message input and system instructions"
-    ></button>
-
-    <!-- System Instructions -->
-    <div class="flex-1 min-h-[100px] bg-background/5 p-2 rounded-lg system-instructions">
-      <div class="h-full flex flex-col">
-        <Textarea
-          bind:value={$systemPrompt}
-          readonly={true}
-          placeholder="System instructions will appear here when you select a pattern..."
-          class="w-full flex-1 bg-primary-800/30 rounded-lg border-none whitespace-pre-wrap overflow-y-auto resize-none text-sm scrollbar-thin scrollbar-thumb-white/10 scrollbar-track-transparent hover:scrollbar-thumb-white/20"
-        />
+        <section
+          class="flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg bg-background/5 p-2"
+        >
+          <div class="mb-2 flex shrink-0 items-center justify-between gap-3">
+            <div>
+              <h2 class="text-sm font-medium text-foreground">Attachments</h2>
+            </div>
+            {#if $youtubeAttachment}
+              <div class="max-w-[12rem] shrink-0 truncate rounded-full border border-primary/20 bg-primary/5 px-2 py-1 text-[11px] text-muted-foreground/85">
+                <span class="font-medium text-foreground/90">YouTube</span>
+                <span class="ml-1">{$youtubeAttachment.label}</span>
+              </div>
+            {/if}
+          </div>
+          <div class="min-h-0 flex-1 overflow-hidden">
+            <div class="h-full overflow-y-auto transcript-scroll">
+              <Transcripts />
+            </div>
+          </div>
+        </section>
       </div>
     </div>
   </aside>
@@ -203,9 +148,9 @@
   ></button>
 
   <!-- Right Column -->
-  <div class="flex flex-col gap-2" style="width: {rightColumnWidth}%">
+  <div class="flex min-h-0 flex-col gap-2" style="width: {rightColumnWidth}%">
     <!-- Header with Obsidian Settings -->
-    <div class="flex items-center justify-between px-2 py-1">
+    <div class="flex shrink-0 items-center justify-between px-2 py-1">
       <div class="flex items-center gap-2">
         {#if showObsidian}
           <div class="flex items-center gap-2">
@@ -236,11 +181,15 @@
     </div>
 
     <!-- Chat Area -->
-    <div class="flex-1 flex flex-col min-h-0">
+    <div class="flex min-h-0 flex-1 flex-col gap-2">
       <!-- Chat History -->
-      <div class="flex-1 min-h-0 bg-background/5 rounded-lg overflow-y-scroll scrollbar-thin scrollbar-thumb-white/10 scrollbar-track-transparent hover:scrollbar-thumb-white/20">
+      <div class="min-h-0 flex-1 overflow-hidden rounded-lg bg-background/5">
         <ChatMessages />
-        <div class="h-32"></div> <!-- Spacer div to ensure scrolling works properly -->
+      </div>
+
+      <!-- Message Input -->
+      <div class="min-h-[16rem] shrink-0 overflow-hidden rounded-lg bg-background/5">
+        <ChatInput />
       </div>
     </div>
   </div>
@@ -285,44 +234,6 @@
   .resize-handle:focus-visible::after {
     background-color: rgba(255, 255, 255, 0.5);
     width: 4px;
-  }
-
-  /* Vertical resize handle */
-  .vertical-resize-handle {
-    height: 6px;
-    margin: -3px 0;
-    width: 100%;
-    cursor: row-resize;
-    position: relative;
-    z-index: 10;
-    transition: background-color 0.2s;
-  }
-
-  .vertical-resize-handle::after {
-    content: "";
-    position: absolute;
-    left: 0;
-    top: 50%;
-    transform: translateY(-50%);
-    width: 100%;
-    height: 2px;
-    background-color: rgba(255, 255, 255, 0.1);
-    transition: background-color 0.2s, height 0.2s;
-  }
-
-  .vertical-resize-handle:hover::after,
-  .vertical-resize-handle:focus::after {
-    background-color: rgba(255, 255, 255, 0.3);
-    height: 4px;
-  }
-
-  .vertical-resize-handle:focus {
-    outline: none;
-  }
-
-  .vertical-resize-handle:focus-visible::after {
-    background-color: rgba(255, 255, 255, 0.5);
-    height: 4px;
   }
 
   @keyframes flash {

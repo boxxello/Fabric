@@ -1,12 +1,11 @@
 <script lang="ts">
   import { Button } from "$lib/components/ui/button";
   import { Textarea } from "$lib/components/ui/textarea";
-  import { sendMessage, messageStore } from '$lib/store/chat-store';
+  import { messageStore } from '$lib/store/chat-store';
   import { systemPrompt, selectedPatternName } from '$lib/store/pattern-store';
   import { getToastStore } from '@skeletonlabs/skeleton';
   import { FileButton } from '@skeletonlabs/skeleton';
-  import { Paperclip, Send, FileCheck } from 'lucide-svelte';
-  import { onMount } from 'svelte';
+  import { Paperclip, Send } from 'lucide-svelte';
   import { get } from 'svelte/store';
   import { getTranscript } from '$lib/services/transcriptService';
   import { ChatService } from '$lib/services/ChatService';
@@ -14,6 +13,7 @@
   import { languageStore } from '$lib/store/language-store';
   import { obsidianSettings, updateObsidianSettings } from '$lib/store/obsidian-store';
   import { PdfConversionService } from '$lib/services/PdfConversionService';
+  import { buildYouTubeAttachment, parseYouTubeVideoId, youtubeState } from '$lib/store/youtube-store';
   
   const pdfService = new PdfConversionService();
   
@@ -28,25 +28,19 @@
   let uploadedFiles: string[] = [];
   let fileContents: string[] = [];
   let isProcessingFiles = false;
-  let isFileIndicatorVisible = false; // Add new variable
-  let fileButtonKey = false; // Add new key variable for FileButton
+  let isSubmitting = false;
+  let activeRunFiles: string[] = [];
+  let activeRunYouTubeSummary = 'None';
+  let fileButtonKey = false;
+
   function detectYouTubeURL(input: string): boolean {
     const youtubePattern = /(?:https?:\/\/)?(?:www\.)?(?:youtube\.com|youtu\.be)/i;
-    const isYoutube = youtubePattern.test(input);
-    if (isYoutube) {
-      console.log('YouTube URL detected:', input);
-      console.log('Current system prompt:', $systemPrompt?.length);
-      console.log('Selected pattern:', $selectedPatternName);
-    }
-    return isYoutube;
+    return youtubePattern.test(input);
   }
 
   function handleInput(event: Event) {
-    console.log('\n=== Handle Input ===');
     const target = event.target as HTMLTextAreaElement;
     userInput = target.value;
-    
-    const currentLanguage = get(languageStore);
     
     const languageQualifiers = {
       '--en': 'en',
@@ -57,183 +51,149 @@
       '--ja': 'ja'
     };
 
-    let detectedLang = '';
     for (const [qualifier, lang] of Object.entries(languageQualifiers)) {
       if (userInput.includes(qualifier)) {
-        detectedLang = lang;
         languageStore.set(lang);
         userInput = userInput.replace(new RegExp(`${qualifier}\\s*`), '');
         break;
       }
     }
 
-    console.log('2. Language state:', {
-      previousLanguage: currentLanguage,
-      currentLanguage: get(languageStore),
-      detectedOverride: detectedLang,
-      inputAfterLangRemoval: userInput
-    });
-
     isYouTubeURL = detectYouTubeURL(userInput);
-    console.log('3. URL detection:', {
-      isYouTube: isYouTubeURL,
-      pattern: $selectedPatternName,
-      systemPromptLength: $systemPrompt?.length
-    });
   }
 
   async function handleFileUpload(e: Event) {
-  uploadedFiles = []; // Clear uploadedFiles at the beginning
-  if (!files || files.length === 0) return;
+    if (!files || files.length === 0) return;
 
-  if (uploadedFiles.length >= 5 || (uploadedFiles.length + files.length) > 5) {
-    toastStore.trigger({
-      message: 'Maximum 5 files allowed',
-      background: 'variant-filled-error'
-    });
-    return;
-  }
+    const existingFiles = [...uploadedFiles];
+    const existingContents = [...fileContents];
+    const selectedFiles = Array.from(files);
+    const remainingSlots = 5 - existingFiles.length;
 
-  isProcessingFiles = true;
-  try {
-    // Add processing indicator to message store
-    messageStore.update(messages => [...messages, {
-      role: 'system',
-      content: 'Processing files...',
-      format: 'loading'
-    }]);
-
-    for (let i = 0; i < files.length && uploadedFiles.length < 5; i++) {
-      const file = files[i];
-      const content = await readFileContent(file);
-      fileContents.push(content);
-      uploadedFiles = [...uploadedFiles, file.name];
-      
-      // Update processing status per file
-      messageStore.update(messages => {
-        const newMessages = [...messages];
-        const lastMessage = newMessages[newMessages.length - 1];
-        if (lastMessage?.format === 'loading') {
-          lastMessage.content = `Processing ${file.name} (${file.type})...`;
-        }
-        return newMessages;
+    if (remainingSlots <= 0) {
+      toastStore.trigger({
+        message: 'Maximum 5 files allowed',
+        background: 'variant-filled-error'
       });
+      return;
     }
 
-    // Remove processing message on completion
-    messageStore.update(messages => 
-      messages.filter(m => m.format !== 'loading')
-    );
+    const filesToProcess = selectedFiles.slice(0, remainingSlots);
+    const skippedFiles = selectedFiles.length - filesToProcess.length;
 
-  } catch (error) {
-    toastStore.trigger({
-      message: 'Error processing files: ' + (error as Error).message,
-      background: 'variant-filled-error'
-    });
-    
-    // Clean up processing message on error
-    messageStore.update(messages => 
-      messages.filter(m => m.format !== 'loading')
-    );
-  } finally {
-    isProcessingFiles = false;
-  }
-}
-
-
-  
-
-
-
-
-async function readFileContent(file: File): Promise<string> {
-  // Log initial file metadata
-  console.log('Reading file:', {
-    name: file.name,
-    type: file.type,
-    size: file.size,
-    lastModified: new Date(file.lastModified).toISOString()
-  });
-
-  // Handle PDF files
-  if (file.type === 'application/pdf') {
+    isProcessingFiles = true;
     try {
-      // Start PDF processing
-      console.log('Starting PDF conversion process');
-      const markdown = await pdfService.convertToMarkdown(file);
-      
-      // Validate conversion result
-      console.log('PDF conversion completed:', {
-        resultLength: markdown.length,
-        preview: markdown.substring(0, 100)
-      });
+      // Add processing indicator to message store
+      messageStore.update(messages => [...messages, {
+        role: 'system',
+        content: 'Processing files...',
+        format: 'loading'
+      }]);
 
-      // Ensure we have valid content
-      if (!markdown || markdown.trim().length === 0) {
-        throw new Error('PDF conversion returned empty content');
+      const nextFiles = [...existingFiles];
+      const nextContents = [...existingContents];
+      let attachedCount = 0;
+
+      for (const file of filesToProcess) {
+        const content = await readFileContent(file);
+        nextFiles.push(file.name);
+        nextContents.push(content);
+        uploadedFiles = [...nextFiles];
+        fileContents = [...nextContents];
+        attachedCount++;
+
+        // Update processing status per file
+        messageStore.update(messages => {
+          const newMessages = [...messages];
+          const lastMessage = newMessages[newMessages.length - 1];
+          if (lastMessage?.format === 'loading') {
+            lastMessage.content = `Processing ${file.name} (${file.type})...`;
+          }
+          return newMessages;
+        });
       }
 
+      if (skippedFiles > 0) {
+        const attachedLabel = `${attachedCount} file${attachedCount === 1 ? '' : 's'}`;
+        toastStore.trigger({
+          message: `Attached ${attachedLabel} and skipped ${skippedFiles} because of the 5-file limit.`,
+          background: 'variant-filled-warning'
+        });
+      }
 
-      
-      // Add to fileContents for pattern processing
-      fileContents.push(markdown);
-
-      // Prepare enhanced prompt with system instructions
-      const enhancedPrompt = `${$systemPrompt}\nAnalyze and process the provided content according to these instructions.`;
-      
-      // Format final content with proper labeling
-      const finalContent = `${userInput}\n\nFile Contents (PDF):\n${markdown}`;
-      
-      // Process through pattern system
-      await sendMessage(finalContent, enhancedPrompt);
-
-      return markdown;
+      // Remove processing message on completion
+      messageStore.update(messages =>
+        messages.filter(m => m.format !== 'loading')
+      );
 
     } catch (error) {
-  console.error('PDF Conversion error:', {
-    error,
-    fileName: file.name,
-    fileSize: file.size
-  });
-  
-  const errorMessage = error instanceof Error 
-    ? error.message
-    : 'Unknown error during PDF conversion';
-    
-  throw new Error(`Failed to convert PDF ${file.name}: ${errorMessage}`);
-}
+      toastStore.trigger({
+        message: 'Error processing files: ' + (error as Error).message,
+        background: 'variant-filled-error'
+      });
+
+      // Clean up processing message on error
+      messageStore.update(messages =>
+        messages.filter(m => m.format !== 'loading')
+      );
+    } finally {
+      isProcessingFiles = false;
+    }
   }
 
-  // Handle text files
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    
-    reader.onload = async (e) => {
-      const content = e.target?.result as string;
-      console.log('Text file processed:', {
-        fileName: file.name,
-        contentLength: content.length,
-        preview: content.substring(0, 100)
-      });
-      // resolve(content);
-      const enhancedPrompt = `${$systemPrompt}\nAnalyze and process the provided content according to these instructions.`;
-      const finalContent = `${userInput}\n\nFile Contents (Text):\n${content}`;
-      await sendMessage(finalContent, enhancedPrompt);
-      resolve(content);
-    };
-    
-    reader.onerror = (e) => {
-      console.error('FileReader error:', {
-        error: reader.error,
-        fileName: file.name
-      });
-      reject(new Error(`Failed to read ${file.name}: ${reader.error?.message}`));
-    };
 
-    // Start reading the file
-    reader.readAsText(file);
-  });
-}
+  
+
+
+
+
+  async function readFileContent(file: File): Promise<string> {
+    // Handle PDF files
+    if (file.type === 'application/pdf') {
+      try {
+        const markdown = await pdfService.convertToMarkdown(file);
+
+        // Ensure we have valid content
+        if (!markdown || markdown.trim().length === 0) {
+          throw new Error('PDF conversion returned empty content');
+        }
+
+        return markdown;
+      } catch (error) {
+        console.error('PDF Conversion error:', {
+          error,
+          fileName: file.name,
+          fileSize: file.size
+        });
+
+        const errorMessage = error instanceof Error
+          ? error.message
+          : 'Unknown error during PDF conversion';
+
+        throw new Error(`Failed to convert PDF ${file.name}: ${errorMessage}`);
+      }
+    }
+
+    // Handle text files
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+
+      reader.onload = (e) => {
+        const content = e.target?.result as string;
+        resolve(content);
+      };
+
+      reader.onerror = () => {
+        console.error('FileReader error:', {
+          error: reader.error,
+          fileName: file.name
+        });
+        reject(new Error(`Failed to read ${file.name}: ${reader.error?.message}`));
+      };
+
+      reader.readAsText(file);
+    });
+  }
 
 
 
@@ -241,7 +201,6 @@ async function readFileContent(file: File): Promise<string> {
 
   async function saveToObsidian(content: string) {
     if (!$obsidianSettings.saveToObsidian) {
-      console.log('Obsidian saving is disabled');
       return;
     }
     
@@ -323,184 +282,150 @@ async function readFileContent(file: File): Promise<string> {
       return result;
   }
 
+  function getEffectiveYouTubeAttachmentLabel(
+    input: string,
+    state = get(youtubeState)
+  ): string {
+    const inlineVideoIds = new Set(
+      extractYouTubeURLs(input)
+        .map((url) => parseYouTubeVideoId(url))
+        .filter((videoId): videoId is string => !!videoId)
+    );
+    return buildYouTubeAttachment(state, inlineVideoIds)?.label || 'None';
+  }
+
+  $: draftYouTubeSummary = getEffectiveYouTubeAttachmentLabel(userInput, $youtubeState);
+  $: visibleYouTubeSummary = isSubmitting ? activeRunYouTubeSummary : draftYouTubeSummary;
+  $: visibleFileSummary =
+    isSubmitting
+      ? (activeRunFiles.length > 0 ? `${activeRunFiles.length} attached` : 'None')
+      : (uploadedFiles.length > 0 ? `${uploadedFiles.length} attached` : 'None');
+
   async function handleSubmit() {
-  if (!userInput.trim()) return;
+    if (isSubmitting || isProcessingFiles || !userInput.trim()) return;
 
-  try {
-    console.log('\n=== Submit Handler Start ===');
-
-    // Store the user input before any processing
-    const inputText = userInput.trim();
-    console.log('Captured user input:', inputText);
-
-    // Add the user message to the UI first
-    messageStore.update(messages => [...messages, {
-      role: 'user',
-      content: inputText
-    }]);
-
-    // Add loading indicator
-    messageStore.update(messages => [...messages, {
-      role: 'system',
-      content: isYouTubeURL ? 'Processing YouTube video...' : 'Processing...',
-      format: 'loading'
-    }]);
-
-    // Clear input fields
-    userInput = "";
-    const hadYouTubeURL = isYouTubeURL;
-    isYouTubeURL = false;
-    const filesForProcessing = [...uploadedFiles];
-    const contentsForProcessing = [...fileContents];
-    uploadedFiles = [];
-    fileContents = [];
-    fileButtonKey = !fileButtonKey;
-
-    // If the message contains YouTube URLs, replace them with transcripts
-    let processedText = inputText;
-    if (hadYouTubeURL) {
-      console.log('Replacing YouTube URLs with transcripts');
-      processedText = await replaceYouTubeURLsWithTranscripts(inputText);
-    }
-
-    // Prepare content with file attachments if any
-    const contentWithFiles = contentsForProcessing.length > 0
-      ? `${processedText}\n\nFile Contents (${filesForProcessing.map(f => f.endsWith('.pdf') ? 'PDF' : 'Text').join(', ')}):\n${contentsForProcessing.join('\n\n---\n\n')}`
-      : processedText;
-
-    // Get the enhanced prompt
-    const enhancedPrompt = contentsForProcessing.length > 0
-      ? `${$systemPrompt}\nAnalyze and process the provided content according to these instructions.`
-      : $systemPrompt;
-    
-    console.log('Content to send:', {
-      text: contentWithFiles.substring(0, 100) + '...',
-      length: contentWithFiles.length,
-      hasFiles: contentsForProcessing.length > 0
-    });
-    
     try {
-      // Get the chat stream
-      const stream = await chatService.streamChat(contentWithFiles, enhancedPrompt);
-      
-      // Process the stream
-      await chatService.processStream(
-        stream,
-        (content, response) => {
-          messageStore.update(messages => {
-            const newMessages = [...messages];
-            // Remove the loading message
-            const loadingIndex = newMessages.findIndex(m => m.format === 'loading');
-            if (loadingIndex !== -1) {
-              newMessages.splice(loadingIndex, 1);
-            }
+      isSubmitting = true;
 
-            const lastMessage = newMessages[newMessages.length - 1];
-            if (lastMessage?.role === 'assistant') {
-              lastMessage.content += content;
-              lastMessage.format = response?.format;
-            } else {
-              newMessages.push({
-                role: 'assistant',
-                content,
-                format: response?.format
-              });
-            }
-            return newMessages;
-          });
-        },
+      const inputText = userInput.trim();
+      activeRunYouTubeSummary = getEffectiveYouTubeAttachmentLabel(inputText, get(youtubeState));
 
-        (error) => {
-          // Make sure to remove loading message on error
-          messageStore.update(messages => 
-            messages.filter(m => m.format !== 'loading')
-          );
-          console.error('Stream processing error:', error);
-          
-          // Show error message using a valid format type
-          messageStore.update(messages => [...messages, {
-            role: 'system',
-            content: `Error: ${error instanceof Error ? error.message : String(error)}`,
-            format: 'plain'
-          }]);
-        }
+      messageStore.update(messages => [...messages, {
+        role: 'user',
+        content: inputText
+      }]);
+
+      messageStore.update(messages => [...messages, {
+        role: 'system',
+        content: isYouTubeURL ? 'Processing YouTube video...' : 'Processing...',
+        format: 'loading'
+      }]);
+
+      userInput = "";
+      const hadYouTubeURL = isYouTubeURL;
+      isYouTubeURL = false;
+      const filesForProcessing = [...uploadedFiles];
+      const contentsForProcessing = [...fileContents];
+      const currentYouTubeState = get(youtubeState);
+      activeRunFiles = filesForProcessing;
+
+      const processedText = hadYouTubeURL
+        ? await replaceYouTubeURLsWithTranscripts(inputText)
+        : inputText;
+
+      const inlineVideoIds = new Set(
+        extractYouTubeURLs(inputText)
+          .map((url) => parseYouTubeVideoId(url))
+          .filter((videoId): videoId is string => !!videoId)
       );
+      const youtubeSourceAttachment = buildYouTubeAttachment(currentYouTubeState, inlineVideoIds);
+      const contentWithYouTube = youtubeSourceAttachment
+        ? `${processedText}\n\n${youtubeSourceAttachment.text}`
+        : processedText;
+
+      const contentWithFiles = contentsForProcessing.length > 0
+        ? `${contentWithYouTube}\n\nFile Contents (${filesForProcessing.map(f => f.endsWith('.pdf') ? 'PDF' : 'Text').join(', ')}):\n${contentsForProcessing.join('\n\n---\n\n')}`
+        : contentWithYouTube;
+
+      const enhancedPrompt = contentsForProcessing.length > 0
+        ? `${$systemPrompt}\nAnalyze and process the provided content according to these instructions.`
+        : $systemPrompt;
+
+      try {
+        const stream = await chatService.streamChat(contentWithFiles, enhancedPrompt);
+        let streamFailed = false;
+
+        await chatService.processStream(
+          stream,
+          (content, response) => {
+            messageStore.update(messages => {
+              const newMessages = [...messages];
+              const loadingIndex = newMessages.findIndex(m => m.format === 'loading');
+              if (loadingIndex !== -1) {
+                newMessages.splice(loadingIndex, 1);
+              }
+
+              const lastMessage = newMessages[newMessages.length - 1];
+              if (lastMessage?.role === 'assistant') {
+                lastMessage.content += content;
+                lastMessage.format = response?.format;
+              } else {
+                newMessages.push({
+                  role: 'assistant',
+                  content,
+                  format: response?.format
+                });
+              }
+              return newMessages;
+            });
+          },
+          (error) => {
+            streamFailed = true;
+            messageStore.update(messages =>
+              messages.filter(m => m.format !== 'loading')
+            );
+            console.error('Stream processing error:', error);
+
+            messageStore.update(messages => [...messages, {
+              role: 'system',
+              content: `Error: ${error instanceof Error ? error.message : String(error)}`,
+              format: 'plain'
+            }]);
+          }
+        );
+
+        if (!streamFailed) {
+          uploadedFiles = [];
+          fileContents = [];
+          fileButtonKey = !fileButtonKey;
+        }
+      } catch (error) {
+        messageStore.update(messages =>
+          messages.filter(m => m.format !== 'loading')
+        );
+        throw error;
+      }
     } catch (error) {
-      // Make sure to remove loading message on error
-      messageStore.update(messages => 
+      console.error('Chat submission error:', error);
+
+      messageStore.update(messages =>
         messages.filter(m => m.format !== 'loading')
       );
-      throw error; // Re-throw to be caught by the outer try/catch
+
+      messageStore.update(messages => [...messages, {
+        role: 'system',
+        content: `Error: ${error instanceof Error ? error.message : String(error)}`,
+        format: 'plain'
+      }]);
+    } finally {
+      messageStore.update(messages =>
+        messages.filter(m => m.format !== 'loading')
+      );
+      isSubmitting = false;
+      activeRunFiles = [];
+      activeRunYouTubeSummary = 'None';
     }
-  } catch (error) {
-    console.error('Chat submission error:', error);
-    
-    // Make sure to remove loading message on error (redundant but safe)
-    messageStore.update(messages => 
-      messages.filter(m => m.format !== 'loading')
-    );
-    
-    // Show error message using a valid format type
-    messageStore.update(messages => [...messages, {
-      role: 'system',
-      content: `Error: ${error instanceof Error ? error.message : String(error)}`,
-      format: 'plain'
-    }]);
-  } finally {
-    // As a final safety measure, ensure loading message is removed
-    messageStore.update(messages => 
-      messages.filter(m => m.format !== 'loading')
-    );
   }
-}
-
-  
-/* async function handleSubmit() {
-  if (!userInput.trim()) return;
-
-  try {
-    console.log('\n=== Submit Handler Start ===');
-    
-    if (isYouTubeURL) {
-      console.log('2a. Starting YouTube flow');
-      await processYouTubeURL(userInput);
-      return;
-    }
-    
-    const enhancedPrompt = fileContents.length > 0 
-      ? `${$systemPrompt}\nAnalyze and process the provided content according to these instructions.`
-      : $systemPrompt;
-    
-    // Hide raw content from display but keep it for processing
-    messageStore.update(messages => [...messages, {
-      role: 'system',
-      content: 'Processing content...',
-      format: 'loading'
-    }]);
-    
-    // Store the user input before clearing it
-    const inputText = userInput;
-    
-    // Construct finalContent BEFORE clearing userInput
-    const finalContent = fileContents.length > 0 
-      ? `${inputText}\n\nFile Contents (${uploadedFiles.map(f => f.endsWith('.pdf') ? 'PDF' : 'Text').join(', ')}):\n${fileContents.join('\n\n---\n\n')}`
-      : inputText;
-    
-    // Now clear the input fields
-    userInput = ""; 
-    uploadedFiles = []; 
-    fileContents = []; 
-    fileButtonKey = !fileButtonKey; 
-     
-    await sendMessage(finalContent, enhancedPrompt);
-    
-  } catch (error) {
-    console.error('Chat submission error:', error);
-  }
-} */
-
- 
-
 
   function handleKeydown(event: KeyboardEvent) {
     if (event.key === 'Enter' && !event.shiftKey) {
@@ -508,36 +433,41 @@ async function readFileContent(file: File): Promise<string> {
       handleSubmit();
     }
   }
-
-  onMount(() => {
-    console.log('ChatInput mounted, current system prompt:', $systemPrompt);
-  });
 </script>
 
-<div class="h-full flex flex-col p-2">
-  <div class="relative flex-1 min-h-0 bg-primary-800/30 rounded-lg">
+<div class="flex h-full flex-col p-2">
+  <div class="flex min-h-0 flex-1 flex-col rounded-lg bg-primary-800/30">
+    <div class="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-white/5 px-3 py-2 text-[11px] text-white/65">
+      <span class="min-w-0 truncate">
+        Pattern: {$selectedPatternName || 'None'}
+      </span>
+      <span class="min-w-0 truncate">
+        YouTube: {visibleYouTubeSummary}
+      </span>
+      <span class="min-w-0 truncate">
+        Files: {visibleFileSummary}
+      </span>
+    </div>
     <Textarea
       bind:value={userInput}
       on:input={handleInput}
       on:keydown={handleKeydown}
       placeholder="Enter your message (YouTube URLs will be automatically processed)..."
-      class="w-full h-full resize-none bg-transparent border-none text-sm focus:ring-0 transition-colors p-3 pb-[48px]"
+      class="min-h-0 w-full flex-1 resize-none border-none bg-transparent p-3 text-sm transition-colors focus:ring-0"
     />
-    <div class="absolute bottom-3 right-3 flex items-center gap-2">
-      <div class="flex items-center gap-2">
-        {#if isFileIndicatorVisible}
-          <span class="text-xs text-white/70">
-            {uploadedFiles.length} file{uploadedFiles.length > 1 ? 's' : ''} attached
-          </span>
-        {/if}
+    <div class="flex items-center justify-between gap-3 border-t border-white/5 px-3 py-2">
+      <div class="min-w-0 text-xs text-white/40">
+        <span>Shift+Enter for newline</span>
+      </div>
+      <div class="flex shrink-0 items-center gap-2">
       {#key fileButtonKey}
         <FileButton
           name="file-upload"
           button="btn-icon variant-ghost"
           bind:files
           on:change={handleFileUpload}
-          disabled={isProcessingFiles || uploadedFiles.length >= 5}
-          class="h-10 w-10 bg-primary-800/30 hover:bg-primary-800/50 rounded-full transition-colors"
+          disabled={isSubmitting || isProcessingFiles || uploadedFiles.length >= 5}
+          class="h-9 w-9 rounded-full bg-primary-800/30 transition-colors hover:bg-primary-800/50"
         >
         <Paperclip class="w-5 h-5" /> 
        
@@ -549,8 +479,8 @@ async function readFileContent(file: File): Promise<string> {
           size="icon"
           name="send"
           on:click={handleSubmit}
-          disabled={isProcessingFiles || !userInput.trim()}
-          class="h-10 w-10 bg-primary-800/30 hover:bg-primary-800/50 rounded-full transition-colors disabled:opacity-30"
+          disabled={isSubmitting || isProcessingFiles || !userInput.trim()}
+          class="h-9 w-9 rounded-full bg-primary-800/30 transition-colors hover:bg-primary-800/50 disabled:opacity-30"
         >
           <Send class="w-5 h-5" />
         </Button>

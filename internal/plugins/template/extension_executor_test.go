@@ -108,8 +108,8 @@ config:
 		}
 	})
 
-	// Test execution errors
-	t.Run("ExecutionErrors", func(t *testing.T) {
+		// Test execution errors
+		t.Run("ExecutionErrors", func(t *testing.T) {
 		// Test with non-existent extension
 		_, err := executor.Execute("nonexistent", "test", "value")
 		if err == nil {
@@ -141,11 +141,43 @@ config:
 		if err == nil {
 			t.Error("Expected error from invalid command, got nil")
 		}
-		if !strings.Contains(err.Error(), "Unknown command") {
-			t.Errorf("Expected 'Unknown command' in error, got: %v", err)
-		}
-	})
-}
+			if !strings.Contains(err.Error(), "Unknown command") {
+				t.Errorf("Expected 'Unknown command' in error, got: %v", err)
+			}
+		})
+
+		t.Run("ShellExecutionSupportsPipesAndQuotedArgs", func(t *testing.T) {
+			configPath := filepath.Join(tmpDir, "shell-extension.yaml")
+			configContent := `name: shell-test
+executable: ` + testScript + `
+type: executable
+timeout: 30s
+operations:
+  shout:
+    cmd_template: "{{executable}} stdout \"{{1}} {{2}}\" | tr '[:lower:]' '[:upper:]'"
+config:
+  output:
+    method: stdout`
+
+			if err := os.WriteFile(configPath, []byte(configContent), 0644); err != nil {
+				t.Fatalf("Failed to create config: %v", err)
+			}
+
+			if err := registry.Register(configPath); err != nil {
+				t.Fatalf("Failed to register extension: %v", err)
+			}
+
+			output, err := executor.Execute("shell-test", "shout", "hello|world")
+			if err != nil {
+				t.Fatalf("Failed to execute shell extension: %v", err)
+			}
+
+			expected := "HELLO, HELLO WORLD!\n"
+			if output != expected {
+				t.Fatalf("Expected output %q, got %q", expected, output)
+			}
+		})
+	}
 
 func TestFixedFileExtensionExecutor(t *testing.T) {
 	tmpDir, err := os.MkdirTemp("", "fabric-ext-executor-fixed-*")

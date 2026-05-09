@@ -52,8 +52,9 @@ func (e *ExtensionExecutor) Execute(name, operation, value string) (string, erro
 		return "", errors.New(i18n.T("extension_empty_command"))
 	}
 
-	// Create command with the Executable and formatted arguments
-	cmd := exec.Command(cmdParts[0], cmdParts[1:]...)
+	// Execute through the shell to preserve historical template behavior,
+	// including quoting, pipes, and redirection in cmd_template.
+	cmd := exec.Command("sh", "-c", cmdStr)
 
 	// Set up environment if specified
 	if len(ext.Env) > 0 {
